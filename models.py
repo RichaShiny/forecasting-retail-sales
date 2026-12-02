@@ -98,18 +98,23 @@ def chronos2_pipeline():
     )
 
 
-def chronos2(history, *, horizon, joint):
+def chronos2_quantiles(history, *, horizon, joint, levels):
     import torch
 
     # Each entry is one univariate task. In joint mode the model shares
     # information between tasks in batches of up to 32 SKUs.
     inputs = [torch.tensor(values, dtype=torch.float32) for values in history.values()]
     quantiles, _ = chronos2_pipeline().predict_quantiles(
-        inputs, prediction_length=horizon, quantile_levels=[0.5],
+        inputs, prediction_length=horizon, quantile_levels=list(levels),
         batch_size=32, cross_learning=joint,
     )
-    return {key: forecast[0, :, 0].tolist()
+    return {key: forecast[0].tolist()
             for key, forecast in zip(history, quantiles, strict=True)}
+
+
+def chronos2(history, *, horizon, joint):
+    forecasts = chronos2_quantiles(history, horizon=horizon, joint=joint, levels=(0.5,))
+    return {key: [day[0] for day in forecast] for key, forecast in forecasts.items()}
 
 
 def build_models(names, baseline, horizon, steps):
