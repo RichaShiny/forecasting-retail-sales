@@ -1,0 +1,119 @@
+"""Run a 28-day point forecast benchmark on an aligned panel of daily sales."""
+import argparse
+import csv
+import math
+import random
+import statistics
+from pathlib import Path
+
+HORIZON = 28
+
+
+def demo():
+    rng = random.Random(42)
+    return {
+        "steady": [10 + i % 7 + rng.randrange(4) for i in range(365)],
+        "intermittent": [rng.randrange(1, 9) if rng.random() < .2 else 0 for _ in range(365)],
+    }
+
+
+def read_sales(path, limit):
+    with path.open(newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        fields = reader.fieldnames or []
+        days = [f"d_{i + 1}" for i in range(sum(f.startswith("d_") for f in fields))]
+        if not days or not set(days).issubset(fields):
+            raise ValueError("Expected an M5 sales CSV with consecutive d_1 ... d_N columns")
+        if "id" not in fields and not {"item_id", "store_id"}.issubset(fields):
+            raise ValueError("Expected id or both item_id and store_id")
+        panel = {}
+        # Reservoir sampling selects rows without using future unit sales.
+        sample = []
+        rng = random.Random(42)
+        for index, row in enumerate(reader):
+            slot = index if index < limit else rng.randrange(index + 1)
+            if slot >= limit:
+                continue
+            key = row["id"] if "id" in fields else f"{row['item_id']}_{row['store_id']}"
+            entry = (key, [int(row[d]) for d in days])
+            if slot == index:
+                sample.append(entry)
+            else:
+                sample[slot] = entry
+        for key, values in sample:
+            if not key or key in panel or min(values) < 0:
+                raise ValueError("Expected unique nonempty IDs and nonnegative unit sales")
+            panel[key] = values
+        if not panel:
+            raise ValueError("The CSV contains no sales rows")
+        return panel
+
+
+def seasonal_naive(history):
+    return {key: values[-7:] * 4 for key, values in history.items()}
+
+
+def scores(history, actual, predicted):
+    if predicted.keys() != actual.keys():
+        raise ValueError("Forecast series do not match evaluation series")
+    scaled = []
+    total_error = total_sales = 0
+    for key, observed in actual.items():
+        forecast = predicted[key]
+        if len(forecast) != len(observed) or not all(map(math.isfinite, forecast)):
+            raise ValueError(f"Invalid forecast for {key}")
+        error = sum(abs(a - b) for a, b in zip(observed, forecast))
+        values = history[key]
+        scale = statistics.mean(abs(a - b) for a, b in zip(values[7:], values))
+        if scale:
+            scaled.append(error / len(observed) / scale)
+        total_error += error
+        total_sales += sum(observed)
+    return dict(mase=statistics.mean(scaled) if scaled else None,
+                mase_series=len(scaled), series=len(actual),
+                wape_pct=100 * total_error / total_sales if total_sales else None)
+
+
+def backtest(panel, folds, models):
+    length = len(next(iter(panel.values())))
+    first = length - folds * HORIZON
+    if first < 8 or any(len(values) != length for values in panel.values()):
+        raise ValueError("Need aligned series and at least 8 days before the first origin")
+    groups = {key: "intermittent" if values[:first].count(0) / first >= .5 else "steady"
+              for key, values in panel.items()}
+    for origin in range(first, length, HORIZON):
+        history = {key: values[:origin] for key, values in panel.items()}
+        actual = {key: values[origin:origin + HORIZON] for key, values in panel.items()}
+        for name, predict in models.items():
+            predicted = predict(history)
+            for group in ("all", "steady", "intermittent"):
+                selected = [k for k in panel if group == "all" or groups[k] == group]
+                if selected:
+                    subset = {k: actual[k] for k in selected}
+                    metrics = scores(history, subset, {k: predicted[k] for k in selected})
+                    yield dict(origin_day=origin, split="holdout" if origin + HORIZON == length
+                               else "validation", model=name, group=group, **metrics)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--sales", type=Path)
+    source.add_argument("--demo", action="store_true")
+    parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument("--folds", type=int, default=6)
+    parser.add_argument("--output", type=Path, default=Path("scores.csv"))
+    args = parser.parse_args()
+    if min(args.limit, args.folds) < 1:
+        parser.error("limit and folds must be positive")
+    panel = demo() if args.demo else read_sales(args.sales, args.limit)
+    rows = list(backtest(panel, args.folds, {"seasonal_naive": seasonal_naive}))
+    with args.output.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Wrote {len(rows)} score rows to {args.output}")
+
+
+if __name__ == "__main__":
+    main()
