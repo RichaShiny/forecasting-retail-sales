@@ -103,11 +103,16 @@ def main():
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--folds", type=int, default=6)
     parser.add_argument("--output", type=Path, default=Path("scores.csv"))
+    parser.add_argument("--models", nargs="+", default=["seasonal_naive"],
+                        choices=["seasonal_naive", "nhits", "tft", "chronos", "timesfm"])
+    parser.add_argument("--steps", type=int, default=100)
     args = parser.parse_args()
-    if min(args.limit, args.folds) < 1:
-        parser.error("limit and folds must be positive")
+    if min(args.limit, args.folds, args.steps) < 1:
+        parser.error("limit, folds and steps must be positive")
     panel = demo() if args.demo else read_sales(args.sales, args.limit)
-    rows = list(backtest(panel, args.folds, {"seasonal_naive": seasonal_naive}))
+    from models import build_models
+    models = build_models(args.models, seasonal_naive, HORIZON, args.steps)
+    rows = list(backtest(panel, args.folds, models))
     with args.output.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=rows[0])
         writer.writeheader()
