@@ -67,9 +67,57 @@ def timesfm(history, *, horizon):
     return {key: result.forecast.tolist() for key, result in zip(history, outputs, strict=True)}
 
 
+def croston_sba(history, *, horizon, alpha=0.1):
+    """Forecast from smoothed nonzero sizes and gaps with the SBA correction."""
+    forecasts = {}
+    for key, values in history.items():
+        size = interval = 0.0
+        last = -1
+        for day, value in enumerate(values):
+            if value == 0:
+                continue
+            gap = day - last
+            if last == -1:
+                size, interval = value, gap
+            else:
+                size += alpha * (value - size)
+                interval += alpha * (gap - interval)
+            last = day
+        point = (1 - alpha / 2) * size / interval if interval else 0.0
+        forecasts[key] = [point] * horizon
+    return forecasts
+
+
+@lru_cache(maxsize=1)
+def chronos2_pipeline():
+    from chronos import Chronos2Pipeline
+
+    return Chronos2Pipeline.from_pretrained(
+        "amazon/chronos-2", revision="29ec3766d36d6f73f0696f85560a422f50e8498c",
+        device_map="cpu",
+    )
+
+
+def chronos2(history, *, horizon, joint):
+    import torch
+
+    # Each entry is one univariate task. In joint mode the model shares
+    # information between tasks in batches of up to 32 SKUs.
+    inputs = [torch.tensor(values, dtype=torch.float32) for values in history.values()]
+    quantiles, _ = chronos2_pipeline().predict_quantiles(
+        inputs, prediction_length=horizon, quantile_levels=[0.5],
+        batch_size=32, cross_learning=joint,
+    )
+    return {key: forecast[0, :, 0].tolist()
+            for key, forecast in zip(history, quantiles, strict=True)}
+
+
 def build_models(names, baseline, horizon, steps):
     available = {
         "seasonal_naive": baseline,
+        "croston_sba": partial(croston_sba, horizon=horizon),
+        "chronos2": partial(chronos2, horizon=horizon, joint=False),
+        "chronos2_joint": partial(chronos2, horizon=horizon, joint=True),
         "nhits": partial(neural, name="nhits", horizon=horizon, steps=steps),
         "tft": partial(neural, name="tft", horizon=horizon, steps=steps),
         "chronos": partial(chronos, horizon=horizon),

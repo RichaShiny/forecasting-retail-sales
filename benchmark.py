@@ -100,16 +100,25 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--sales", type=Path)
     source.add_argument("--demo", action="store_true")
+    source.add_argument("--online-retail", type=Path, help="UCI Online Retail II ZIP archive")
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--folds", type=int, default=6)
     parser.add_argument("--output", type=Path, default=Path("scores.csv"))
     parser.add_argument("--models", nargs="+", default=["seasonal_naive"],
-                        choices=["seasonal_naive", "nhits", "tft", "chronos", "timesfm"])
+                        choices=["seasonal_naive", "croston_sba", "nhits", "tft", "chronos",
+                                 "timesfm", "chronos2", "chronos2_joint"])
     parser.add_argument("--steps", type=int, default=100)
     args = parser.parse_args()
     if min(args.limit, args.folds, args.steps) < 1:
         parser.error("limit, folds and steps must be positive")
-    panel = demo() if args.demo else read_sales(args.sales, args.limit)
+    if args.online_retail:
+        from online_retail import read_online_retail
+
+        panel = read_online_retail(args.online_retail, args.limit, args.folds * HORIZON)
+    elif args.demo:
+        panel = demo()
+    else:
+        panel = read_sales(args.sales, args.limit)
     from models import build_models
     models = build_models(args.models, seasonal_naive, HORIZON, args.steps)
     rows = list(backtest(panel, args.folds, models))
