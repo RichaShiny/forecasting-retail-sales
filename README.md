@@ -87,3 +87,32 @@ The command above ran on 24 SKUs (18 steady and 6 intermittent). The table repor
 Independent Chronos-2 had the lowest validation and holdout error on both metrics. Joint inference increased holdout WAPE from 68.03% to 68.66%, so this run favors independent inference for the selected cohort. N-HiTS and TFT used a fixed 40-step training budget per origin. Further tuning could change their scores.
 
 Source archive SHA-256 is `572e36277c2390fbfde10664750731e0a86f55e33470d91919085f0408e67bfb`.
+
+## Evaluate daily prediction intervals
+
+Run the uncertainty benchmark on the same UCI archive, SKU cohort, and 28-day origins as the point benchmark.
+
+```sh
+python uncertainty.py --online-retail data/online-retail-ii.zip \
+  --output interval-scores.csv
+```
+
+The weekday baseline estimates each SKU's historical 10th, 50th, and 90th percentiles separately by weekday using the training window. Both Chronos-2 modes forecast those same quantiles. When Chronos-2 quantiles cross, the benchmark sorts the three forecasts for that SKU and day. This correction uses only the forecasts. [Quantile rearrangement](https://doi.org/10.3982/ECTA7880)
+
+- **Coverage** is the share of daily observations inside the inclusive 10th–90th percentile interval. The nominal coverage is 80%. Lower and upper miss rates show which direction accounts for misses.
+- **Mean width** measures how wide the intervals are in units sold. Read it alongside coverage because wider intervals can cover more observations.
+- **Weighted quantile loss (WQL)** is twice the mean across the three quantiles of summed pinball loss divided by total observed units. Lower is better. The field is empty where observed sales sum to zero. [Chronos-2 evaluation](https://arxiv.org/abs/2610.41956)
+
+These intervals describe daily sales within the 28-day horizon. Estimating uncertainty for the 28-day total would require accounting for dependence across days.
+
+### Interval results on 24 SKUs
+
+The validation columns are averages across five origins. The final holdout covers 672 SKU-days. See the [full interval score table](results/uci-online-retail-ii-intervals.csv) for every origin and sales pattern.
+
+| Method | Mean validation coverage | Mean validation WQL | Holdout coverage | Holdout width (units) | Holdout WQL |
+|---|---:|---:|---:|---:|---:|
+| `weekday_empirical` | 89.0% | 0.644 | 88.7% | 156.3 | 0.559 |
+| `chronos2` | 69.1% | 0.632 | 77.2% | 180.2 | 0.498 |
+| `chronos2_joint` | 67.2% | 0.638 | 74.9% | 200.3 | 0.512 |
+
+Independent Chronos-2 had the lowest quantile loss in validation and on the holdout. On the holdout its nominal 80% interval covered 77.2% of SKU-days overall and 70.8% for intermittent SKUs. More sales fell below its lower bound (14.4%) than above its upper bound (8.3%). The weekday baseline covered 88.7% overall with a lower average width, while scoring higher quantile loss. These results apply to the same established, high-volume SKU cohort used in the point benchmark.
