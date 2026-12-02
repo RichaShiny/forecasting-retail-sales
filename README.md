@@ -31,3 +31,17 @@ Undefined scores have empty CSV fields. Synthetic demo scores demonstrate the wo
 ### Reference run
 
 On 100 sampled item–store pairs, the weekly baseline scored **1.938 MASE** and **87.90% WAPE** over days 1914–1941. The final holdout contained 21 steady and 79 intermittent series. The six-origin [score table](results/m5-weekly-baseline.csv) was generated with the default arguments on the [M5 evaluation sales file distributed by Nixtla](https://github.com/Nixtla/m5-forecasts/tree/main/datasets).
+
+## Compare trained and pretrained models
+
+Use Python 3.12 and install the optional dependencies. The first foundation-model run downloads public weights from Hugging Face. N-HiTS and the Temporal Fusion Transformer train across item–store pairs at each origin. Chronos-Bolt Tiny and TimesFM 3.0 use pretrained weights for zero-shot point forecasts. Each method sees only the sales history available at that origin.
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-models.txt
+python benchmark.py --demo --folds 1 --steps 2 --models seasonal_naive nhits tft chronos timesfm
+python benchmark.py --sales data/sales_train_evaluation.csv --models seasonal_naive nhits tft chronos timesfm --output m5-scores.csv
+```
+
+The two-step demo checks the wiring. Use the validation origins to set the training budget before evaluating the holdout. Public benchmark data can overlap with foundation-model pretraining data.
