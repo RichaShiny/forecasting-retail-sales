@@ -74,25 +74,33 @@ def scores(history, actual, predicted):
                 wape_pct=100 * total_error / total_sales if total_sales else None)
 
 
-def backtest(panel, folds, models):
+def rolling_windows(panel, folds):
     length = len(next(iter(panel.values())))
     first = length - folds * HORIZON
     if first < 8 or any(len(values) != length for values in panel.values()):
         raise ValueError("Need aligned series and at least 8 days before the first origin")
-    groups = {key: "intermittent" if values[:first].count(0) / first >= .5 else "steady"
-              for key, values in panel.items()}
+    intermittent = {key for key, values in panel.items()
+                    if values[:first].count(0) / first >= .5}
+    groups = {"all": list(panel), "steady": [key for key in panel if key not in intermittent],
+              "intermittent": [key for key in panel if key in intermittent]}
+    groups = {group: keys for group, keys in groups.items() if keys}
     for origin in range(first, length, HORIZON):
         history = {key: values[:origin] for key, values in panel.items()}
         actual = {key: values[origin:origin + HORIZON] for key, values in panel.items()}
+        split = "holdout" if origin + HORIZON == length else "validation"
+        yield origin, split, history, actual, groups
+
+
+def backtest(panel, folds, models):
+    for origin, split, history, actual, groups in rolling_windows(panel, folds):
         for name, predict in models.items():
             predicted = predict(history)
-            for group in ("all", "steady", "intermittent"):
-                selected = [k for k in panel if group == "all" or groups[k] == group]
-                if selected:
-                    subset = {k: actual[k] for k in selected}
-                    metrics = scores(history, subset, {k: predicted[k] for k in selected})
-                    yield dict(origin_day=origin, split="holdout" if origin + HORIZON == length
-                               else "validation", model=name, group=group, **metrics)
+            if predicted.keys() != actual.keys():
+                raise ValueError("Forecast series do not match evaluation series")
+            for group, selected in groups.items():
+                subset = {key: actual[key] for key in selected}
+                metrics = scores(history, subset, {key: predicted[key] for key in selected})
+                yield dict(origin_day=origin, split=split, model=name, group=group, **metrics)
 
 
 def main():
