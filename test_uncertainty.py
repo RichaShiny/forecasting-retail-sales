@@ -30,3 +30,17 @@ class IntervalScoreTests(unittest.TestCase):
         with patch("uncertainty.chronos2_quantiles", return_value={"sku": [[3, 1, 2]]}):
             forecasts = ordered_chronos_quantiles({"sku": [1, 2, 3]}, joint=False)
         self.assertEqual(forecasts, {"sku": [[1, 2, 3]]})
+
+    def test_calibration_uses_only_finished_windows(self):
+        from benchmark import HORIZON
+        from uncertainty import evaluate
+
+        panel = {"sku": [1] * 8 + [10] * HORIZON + [20] * HORIZON}
+        models = {"chronos2": lambda history: {"sku": [(0, 1, 2)] * HORIZON}}
+        rows = list(evaluate(panel, 2, models, calibrate=True))
+        adjusted = [row for row in rows
+                    if row["model"] == "chronos2_calibrated" and row["group"] == "all"]
+        self.assertEqual(len(adjusted), 1)
+        self.assertEqual(adjusted[0]["split"], "holdout")
+        self.assertEqual(adjusted[0]["above_pct"], 100)
+        self.assertEqual(adjusted[0]["mean_width"], 9)
