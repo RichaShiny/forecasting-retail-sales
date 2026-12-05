@@ -74,6 +74,19 @@ def scores(history, actual, predicted):
                 wape_pct=100 * total_error / total_sales if total_sales else None)
 
 
+def lead_time_scores(actual, predicted, days):
+    """Score per-SKU totals through the specified lead time."""
+    actual_units = sum(sum(values[:days]) for values in actual.values())
+    errors = [sum(predicted[key][:days]) - sum(values[:days])
+              for key, values in actual.items()]
+    absolute_error = sum(map(abs, errors))
+    signed_error = sum(errors)
+    return dict(series=len(actual), actual_units=actual_units,
+                absolute_error_units=absolute_error, signed_error_units=signed_error,
+                wape_pct=100 * absolute_error / actual_units if actual_units else None,
+                bias_pct=100 * signed_error / actual_units if actual_units else None)
+
+
 def rolling_windows(panel, folds):
     length = len(next(iter(panel.values())))
     first = length - folds * HORIZON
@@ -91,16 +104,26 @@ def rolling_windows(panel, folds):
         yield origin, split, history, actual, groups
 
 
-def backtest(panel, folds, models):
+def backtest(panel, folds, models, *, lead_time_totals=False):
     for origin, split, history, actual, groups in rolling_windows(panel, folds):
         for name, predict in models.items():
             predicted = predict(history)
             if predicted.keys() != actual.keys():
                 raise ValueError("Forecast series do not match evaluation series")
+            if lead_time_totals:
+                for key, forecast in predicted.items():
+                    if len(forecast) != HORIZON or not all(map(math.isfinite, forecast)):
+                        raise ValueError(f"Invalid forecast for {key}")
             for group, selected in groups.items():
                 subset = {key: actual[key] for key in selected}
-                metrics = scores(history, subset, {key: predicted[key] for key in selected})
-                yield dict(origin_day=origin, split=split, model=name, group=group, **metrics)
+                forecasts = {key: predicted[key] for key in selected}
+                metadata = dict(origin_day=origin, split=split, model=name, group=group)
+                if lead_time_totals:
+                    for days in (7, 14, HORIZON):
+                        yield dict(**metadata, lead_days=days,
+                                   **lead_time_scores(subset, forecasts, days))
+                else:
+                    yield dict(**metadata, **scores(history, subset, forecasts))
 
 
 def main():
@@ -116,6 +139,8 @@ def main():
                         choices=["seasonal_naive", "croston_sba", "nhits", "tft", "chronos",
                                  "timesfm", "chronos2", "chronos2_joint"])
     parser.add_argument("--steps", type=int, default=100)
+    parser.add_argument("--lead-time-totals", action="store_true",
+                        help="Score cumulative 7-, 14-, and 28-day SKU totals")
     args = parser.parse_args()
     if min(args.limit, args.folds, args.steps) < 1:
         parser.error("limit, folds and steps must be positive")
@@ -129,7 +154,7 @@ def main():
         panel = read_sales(args.sales, args.limit)
     from models import build_models
     models = build_models(args.models, seasonal_naive, HORIZON, args.steps)
-    rows = list(backtest(panel, args.folds, models))
+    rows = list(backtest(panel, args.folds, models, lead_time_totals=args.lead_time_totals))
     with args.output.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=rows[0])
         writer.writeheader()
