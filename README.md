@@ -135,3 +135,29 @@ Across the four paired validation origins, mean coverage increased from 68.5% to
 | 6 intermittent SKUs | 70.8% → 76.2% | 134.1 → 114.6 | 0.711 → 0.725 |
 
 For intermittent SKUs, lower misses fell from 15.5% to 4.2% while upper misses rose from 13.7% to 19.6%. The [full calibration score table](results/uci-online-retail-ii-calibration.csv) includes both miss rates at every origin.
+
+## Evaluate sales over replenishment lead times
+
+Use `--lead-time-totals` to score 7-, 14-, and 28-day totals from the same daily forecasts. This targets the units a planner needs across a lead time. See the [review of aggregation in supply chain forecasting](https://orca.cardiff.ac.uk/id/eprint/145278/).
+
+```sh
+python benchmark.py --online-retail data/online-retail-ii.zip --limit 24 --folds 6 --steps 40 \
+  --models seasonal_naive croston_sba nhits tft chronos timesfm chronos2 chronos2_joint \
+  --lead-time-totals --output lead-time-scores.csv
+```
+
+For each SKU, sum the forecast and actual units over the first 7, 14, or 28 days. WAPE divides the sum of absolute SKU total errors by the total actual units. This allows daily errors to offset within a SKU and charges errors separately across SKUs. Signed bias divides the net forecast error by total actual units. Negative bias means the model underpredicted total sales. The CSV includes unit errors and denominators so validation scores can be pooled across windows.
+
+The summed forecasts estimate point totals for observed sales. A replenishment policy would also need lead-time uncertainty, inventory position, and service targets.
+
+### Lead-time results on 24 SKUs
+
+Select a model for each lead time using pooled WAPE over the five validation origins. Then score the selected model on the last origin. The [full results](results/uci-online-retail-ii-lead-times.csv) report all eight methods by origin, lead time, and sales pattern.
+
+| Lead time | Model selected on validation | Validation WAPE | Holdout WAPE | Holdout bias | Seasonal naïve holdout WAPE |
+|---|---|---:|---:|---:|---:|
+| 7 days | `chronos2` | 55.32% | 52.97% | -52.92% | 56.09% |
+| 14 days | `croston_sba` | 54.59% | 36.36% | +1.71% | 54.16% |
+| 28 days | `croston_sba` | 47.04% | 40.02% | +9.20% | 52.57% |
+
+Croston-SBA also had the lowest 7-day holdout WAPE at 35.36%, although validation selected Chronos-2 for that horizon. At 28 days, the validation-selected Croston-SBA scored 40.02% WAPE with +9.20% bias. Independent Chronos-2, the daily-error winner, scored 44.89% WAPE with −44.64% bias on the 28-day totals. These results cover one retailer and one holdout origin.
