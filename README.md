@@ -116,3 +116,22 @@ The validation columns are averages across five origins. The final holdout cover
 | `chronos2_joint` | 67.2% | 0.638 | 74.9% | 200.3 | 0.512 |
 
 Independent Chronos-2 had the lowest quantile loss in validation and on the holdout. On the holdout its nominal 80% interval covered 77.2% of SKU-days overall and 70.8% for intermittent SKUs. More sales fell below its lower bound (14.4%) than above its upper bound (8.3%). The weekday baseline covered 88.7% overall with a lower average width, while scoring higher quantile loss. These results apply to the same established, high-volume SKU cohort used in the point benchmark.
+
+### Recalibrate with prior forecast errors
+
+```sh
+python uncertainty.py --online-retail data/online-retail-ii.zip --calibrate \
+  --output calibration-scores.csv
+```
+
+At each origin after the first, use the completed windows to adjust the independent Chronos-2 interval. For each SKU, take the order statistic at rank `ceil(0.9 * (n + 1))` from its signed lower errors (forecast lower bound minus actual) and its signed upper errors (actual minus forecast upper bound). Subtract the first offset from the forecast lower bound and add the second to the upper bound. Keep the median fixed and constrain the bounds to contain it. The first origin provides the initial 28 residuals per SKU. The holdout adjustment uses the five completed validation windows. Serial dependence and shifts in sales mean that the 80% target is assessed empirically. [Conformalized quantile regression](https://arxiv.org/abs/1905.03222) · [Conformal prediction beyond exchangeability](https://arxiv.org/abs/2202.13415)
+
+Across the four paired validation origins, mean coverage increased from 68.5% to 80.9%. The holdout trade-off differed by sales pattern.
+
+| Sales pattern | Coverage before → after | Mean width before → after | WQL before → after |
+|---|---:|---:|---:|
+| All 24 SKUs | 77.2% → 83.5% | 180.2 → 171.9 | 0.498 → 0.500 |
+| 18 steady SKUs | 79.4% → 85.9% | 195.6 → 191.0 | 0.461 → 0.460 |
+| 6 intermittent SKUs | 70.8% → 76.2% | 134.1 → 114.6 | 0.711 → 0.725 |
+
+For intermittent SKUs, lower misses fell from 15.5% to 4.2% while upper misses rose from 13.7% to 19.6%. The [full calibration score table](results/uci-online-retail-ii-calibration.csv) includes both miss rates at every origin.
