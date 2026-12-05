@@ -30,3 +30,34 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_weekly_repeat(self):
         self.assertEqual(seasonal_naive({"a": list(range(9))})["a"], list(range(2, 9)) * 4)
+
+    def test_lead_time_units_net_daily_errors_within_sku_only(self):
+        from benchmark import lead_time_scores
+
+        actual = {"a": [4, 0, 9], "b": [8, 2, 0]}
+        predicted = {"a": [2, 5, 99], "b": [3, 4, 99]}
+        result = lead_time_scores(actual, predicted, 2)
+        self.assertEqual(result["actual_units"], 14)
+        self.assertEqual(result["absolute_error_units"], 6)
+        self.assertEqual(result["signed_error_units"], 0)
+        self.assertAlmostEqual(result["wape_pct"], 100 * 6 / 14)
+
+    def test_lead_time_scores_zero_sales(self):
+        from benchmark import lead_time_scores
+
+        result = lead_time_scores({"a": [0]}, {"a": [3]}, 1)
+        self.assertEqual(result["signed_error_units"], 3)
+        self.assertIsNone(result["wape_pct"])
+        self.assertIsNone(result["bias_pct"])
+
+    def test_lead_time_backtest_reuses_each_forecast(self):
+        calls = []
+
+        def predict(history):
+            calls.append(len(history["steady"]))
+            return seasonal_naive(history)
+
+        rows = list(backtest(demo(), 2, {"baseline": predict}, lead_time_totals=True))
+        self.assertEqual(calls, [309, 337])
+        self.assertEqual(len(rows), 18)
+        self.assertEqual({row["lead_days"] for row in rows}, {7, 14, 28})
